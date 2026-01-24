@@ -6,9 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, Loader2, Calendar } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import api from '@/lib/api';
 
 export default function EventForm() {
   const { id } = useParams();
@@ -17,14 +18,28 @@ export default function EventForm() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const [formData, setFormData] = useState<CreateEventData>({
+  const [adminId, setAdminId] = useState<number>(0);
+
+  const [formData, setFormData] = useState({
     name: '',
     description: '',
     location: '',
-    date: '',
-    time: '',
+    startDate: '',
+    startTime: '',
+    endDate: '',
+    endTime: '',
   });
 
+  // Fetch admin info
+  useEffect(() => {
+    api.get('/auth/me')
+      .then((res) => setAdminId(res.data.id))
+      .catch(() =>
+        toast({ title: 'Error', description: 'Unable to fetch admin info', variant: 'destructive' })
+      );
+  }, []);
+
+  // Fetch event if editing
   const { data: event, isLoading: isLoadingEvent } = useQuery({
     queryKey: ['event', id],
     queryFn: () => eventsApi.getById(id!),
@@ -37,11 +52,17 @@ export default function EventForm() {
         name: event.name,
         description: event.description || '',
         location: event.location,
-        date: event.date,
-        time: event.time,
+        startDate: event.start_time.split('T')[0],
+        startTime: event.start_time.split('T')[1]?.substring(0, 5) || '',
+        endDate: event.end_time.split('T')[0],
+        endTime: event.end_time.split('T')[1]?.substring(0, 5) || '',
       });
+      setAdminId(event.admin_id);
     }
   }, [event]);
+
+  const buildISO = (date: string, time: string) =>
+    date && time ? new Date(`${date}T${time}`).toISOString() : '';
 
   const createMutation = useMutation({
     mutationFn: (data: CreateEventData) => eventsApi.create(data),
@@ -76,51 +97,54 @@ export default function EventForm() {
     },
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    if (!formData.name || !formData.location || !formData.date || !formData.time) {
+  // New: Delete mutation
+  const deleteMutation = useMutation({
+    mutationFn: () => eventsApi.delete(id!),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      toast({ title: 'Event deleted successfully!' });
+      navigate('/dashboard/events');
+    },
+    onError: (error: any) => {
       toast({
-        title: 'Validation Error',
-        description: 'Please fill in all required fields',
+        title: 'Failed to delete event',
+        description: error.response?.data?.detail || 'Please try again',
         variant: 'destructive',
       });
+    },
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    const { name, location, startDate, startTime, endDate, endTime } = formData;
+    if (!name || !location || !startDate || !startTime || !endDate || !endTime) {
+      toast({ title: 'Validation Error', description: 'Please fill in all required fields', variant: 'destructive' });
+      return;
+    }
+    if (!adminId) {
+      toast({ title: 'Error', description: 'Admin ID not set', variant: 'destructive' });
       return;
     }
 
-    if (isEditing) {
-      updateMutation.mutate(formData);
-    } else {
-      createMutation.mutate(formData);
-    }
+    const payload: CreateEventData = {
+      admin_id: adminId,
+      name,
+      description: formData.description,
+      location,
+      start_time: buildISO(startDate, startTime),
+      end_time: buildISO(endDate, endTime),
+    };
+
+    isEditing ? updateMutation.mutate(payload) : createMutation.mutate(payload);
   };
 
-  const isLoading = createMutation.isPending || updateMutation.isPending;
+  const isLoading = createMutation.isPending || updateMutation.isPending || deleteMutation.isPending;
 
   if (isEditing && isLoadingEvent) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (isEditing && event?.status === 'FINISHED') {
-    return (
-      <div className="space-y-6">
-        <Button variant="ghost" onClick={() => navigate(-1)} className="-ml-2">
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back
-        </Button>
-        <Card className="card-laminated">
-          <CardContent className="py-16 text-center">
-            <Calendar className="w-12 h-12 text-muted-foreground/50 mx-auto mb-4" />
-            <h3 className="font-semibold text-foreground mb-1">Event is Finished</h3>
-            <p className="text-sm text-muted-foreground">
-              This event has been marked as finished and cannot be edited.
-            </p>
-          </CardContent>
-        </Card>
       </div>
     );
   }
@@ -148,7 +172,6 @@ export default function EventForm() {
               <Label htmlFor="name">Event Name *</Label>
               <Input
                 id="name"
-                placeholder="Annual Company Gala"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 disabled={isLoading}
@@ -159,7 +182,6 @@ export default function EventForm() {
               <Label htmlFor="description">Description</Label>
               <Textarea
                 id="description"
-                placeholder="A brief description of the event..."
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                 disabled={isLoading}
@@ -171,7 +193,6 @@ export default function EventForm() {
               <Label htmlFor="location">Location *</Label>
               <Input
                 id="location"
-                placeholder="Grand Ballroom, City Hotel"
                 value={formData.location}
                 onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                 disabled={isLoading}
@@ -180,45 +201,75 @@ export default function EventForm() {
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="date">Date *</Label>
+                <Label htmlFor="startDate">Start Date *</Label>
                 <Input
-                  id="date"
                   type="date"
-                  value={formData.date}
-                  onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                  value={formData.startDate}
+                  onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
                   disabled={isLoading}
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="time">Time *</Label>
+                <Label htmlFor="startTime">Start Time *</Label>
                 <Input
-                  id="time"
                   type="time"
-                  value={formData.time}
-                  onChange={(e) => setFormData({ ...formData, time: e.target.value })}
+                  value={formData.startTime}
+                  onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
+                  disabled={isLoading}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="endDate">End Date *</Label>
+                <Input
+                  type="date"
+                  value={formData.endDate}
+                  onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
+                  disabled={isLoading}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="endTime">End Time *</Label>
+                <Input
+                  type="time"
+                  value={formData.endTime}
+                  onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
                   disabled={isLoading}
                 />
               </div>
             </div>
 
             <div className="flex gap-3 pt-4">
-              <Button 
-                type="button" 
-                variant="outline" 
-                onClick={() => navigate(-1)}
-                disabled={isLoading}
-              >
+              <Button type="button" variant="outline" onClick={() => navigate(-1)} disabled={isLoading}>
                 Cancel
               </Button>
+              {isEditing && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => {
+                    if (window.confirm('Are you sure you want to delete this event?')) {
+                      deleteMutation.mutate();
+                    }
+                  }}
+                  disabled={isLoading}
+                >
+                  {deleteMutation.isPending ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                      Deleting...
+                    </>
+                  ) : (
+                    'Delete Event'
+                  )}
+                </Button>
+              )}
               <Button type="submit" disabled={isLoading}>
                 {isLoading ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
                     {isEditing ? 'Updating...' : 'Creating...'}
                   </>
-                ) : (
-                  isEditing ? 'Update Event' : 'Create Event'
-                )}
+                ) : isEditing ? 'Update Event' : 'Create Event'}
               </Button>
             </div>
           </form>

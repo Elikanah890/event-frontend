@@ -1,51 +1,32 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { eventsApi, Event } from '@/lib/api';
+import { eventsApi } from '@/lib/api';
+import type { Event } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { 
-  Calendar, 
-  Users, 
-  Mail, 
-  TrendingUp, 
-  Plus, 
-  ArrowRight,
-  CheckCircle,
-  Clock
-} from 'lucide-react';
+import { Calendar, Users, Mail, TrendingUp, Plus, ArrowRight, CheckCircle, Clock } from 'lucide-react';
 
 export default function DashboardHome() {
-  const { data: events = [], isLoading } = useQuery({
+  const { data: events = [], isLoading } = useQuery<Event[]>({
     queryKey: ['events'],
     queryFn: eventsApi.getAll,
   });
 
-  const activeEvents = events.filter((e: Event) => e.status === 'ACTIVE');
-  const finishedEvents = events.filter((e: Event) => e.status === 'FINISHED');
+  const activeEvents = events.filter((e) => e.status === 'ACTIVE');
+  const finishedEvents = events.filter((e) => e.status === 'FINISHED');
 
   const stats = [
-    { 
-      name: 'Total Events', 
-      value: events.length, 
-      icon: Calendar, 
-      color: 'text-primary',
-      bg: 'bg-primary/10' 
-    },
-    { 
-      name: 'Active Events', 
-      value: activeEvents.length, 
-      icon: Clock, 
-      color: 'text-success',
-      bg: 'bg-success/10' 
-    },
-    { 
-      name: 'Completed', 
-      value: finishedEvents.length, 
-      icon: CheckCircle, 
-      color: 'text-muted-foreground',
-      bg: 'bg-muted' 
-    },
+    { name: 'Total Events', value: events.length, icon: Calendar, color: 'text-primary', bg: 'bg-primary/10' },
+    { name: 'Active Events', value: activeEvents.length, icon: Clock, color: 'text-success', bg: 'bg-success/10' },
+    { name: 'Completed', value: finishedEvents.length, icon: CheckCircle, color: 'text-muted-foreground', bg: 'bg-muted' },
   ];
+
+  const formatDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  const formatTimeRange = (start: string, end: string) => {
+    const s = new Date(start);
+    const e = new Date(end);
+    return `${s.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${e.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  };
 
   return (
     <div className="space-y-8">
@@ -57,8 +38,7 @@ export default function DashboardHome() {
         </div>
         <Link to="/dashboard/events/new">
           <Button className="w-full sm:w-auto">
-            <Plus className="w-4 h-4" />
-            Create Event
+            <Plus className="w-4 h-4" /> Create Event
           </Button>
         </Link>
       </div>
@@ -67,17 +47,13 @@ export default function DashboardHome() {
       <div className="grid sm:grid-cols-3 gap-4">
         {stats.map((stat) => (
           <Card key={stat.name} className="card-laminated">
-            <CardContent className="p-6">
-              <div className="flex items-center gap-4">
-                <div className={`w-12 h-12 rounded-xl ${stat.bg} flex items-center justify-center`}>
-                  <stat.icon className={`w-6 h-6 ${stat.color}`} />
-                </div>
-                <div>
-                  <p className="text-sm text-muted-foreground">{stat.name}</p>
-                  <p className="text-2xl font-bold text-foreground">
-                    {isLoading ? '...' : stat.value}
-                  </p>
-                </div>
+            <CardContent className="p-6 flex items-center gap-4">
+              <div className={`w-12 h-12 rounded-xl ${stat.bg} flex items-center justify-center`}>
+                <stat.icon className={`w-6 h-6 ${stat.color}`} />
+              </div>
+              <div>
+                <p className="text-sm text-muted-foreground">{stat.name}</p>
+                <p className="text-2xl font-bold text-foreground">{isLoading ? '...' : stat.value}</p>
               </div>
             </CardContent>
           </Card>
@@ -122,28 +98,21 @@ export default function DashboardHome() {
         </CardHeader>
         <CardContent>
           {isLoading ? (
-            <div className="space-y-3">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-16 skeleton" />
-              ))}
-            </div>
+            <div className="space-y-3">{[1, 2, 3].map((i) => <div key={i} className="h-16 skeleton" />)}</div>
           ) : events.length === 0 ? (
             <div className="text-center py-12">
               <Calendar className="w-12 h-12 text-muted-foreground/50 mx-auto mb-4" />
               <h3 className="font-medium text-foreground mb-1">No events yet</h3>
               <p className="text-sm text-muted-foreground mb-4">Create your first event to get started</p>
               <Link to="/dashboard/events/new">
-                <Button size="sm">
-                  <Plus className="w-4 h-4" />
-                  Create Event
-                </Button>
+                <Button size="sm"><Plus className="w-4 h-4" /> Create Event</Button>
               </Link>
             </div>
           ) : (
             <div className="divide-y divide-border">
-              {events.slice(0, 5).map((event: Event) => (
-                <Link 
-                  key={event.id} 
+              {events.slice(0, 5).map((event) => (
+                <Link
+                  key={event.id}
                   to={`/dashboard/events/${event.id}`}
                   className="flex items-center justify-between py-4 hover:bg-muted/30 -mx-4 px-4 rounded-lg transition-colors"
                 >
@@ -154,18 +123,14 @@ export default function DashboardHome() {
                     <div>
                       <h4 className="font-medium text-foreground">{event.name}</h4>
                       <p className="text-sm text-muted-foreground">
-                        {new Date(event.date).toLocaleDateString()} • {event.location}
+                        {formatDate(event.start_time)} • {formatTimeRange(event.start_time, event.end_time)} • {event.location}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                      event.status === 'ACTIVE' 
-                        ? 'badge-success' 
-                        : 'bg-muted text-muted-foreground'
-                    }`}>
-                      {event.status}
-                    </span>
+                      event.status === 'ACTIVE' ? 'badge-success' : 'bg-muted text-muted-foreground'
+                    }`}>{event.status}</span>
                     <ArrowRight className="w-4 h-4 text-muted-foreground" />
                   </div>
                 </Link>

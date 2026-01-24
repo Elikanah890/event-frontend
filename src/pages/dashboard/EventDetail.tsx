@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { eventsApi, guestsApi, analyticsApi, Event, Guest, Analytics } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -12,14 +12,15 @@ import {
   Users, 
   Crown,
   CheckCircle,
-  XCircle,
-  HelpCircle,
   Loader2
 } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
 
 export default function EventDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const { data: event, isLoading: isLoadingEvent } = useQuery({
     queryKey: ['event', id],
@@ -36,6 +37,23 @@ export default function EventDetail() {
     queryKey: ['analytics', id],
     queryFn: () => analyticsApi.getByEvent(id!),
     enabled: !!id,
+  });
+
+  // ------------------- Delete Event Mutation -------------------
+  const deleteMutation = useMutation({
+    mutationFn: () => eventsApi.delete(id!),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      toast({ title: 'Event deleted successfully!' });
+      navigate('/dashboard/events');
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Failed to delete event',
+        description: error.response?.data?.detail || 'Please try again',
+        variant: 'destructive',
+      });
+    },
   });
 
   if (isLoadingEvent) {
@@ -57,7 +75,26 @@ export default function EventDetail() {
 
   const isFinished = event.status === 'FINISHED';
   const vipGuests = guests.filter((g: Guest) => g.guest_type === 'VIP');
-  const normalGuests = guests.filter((g: Guest) => g.guest_type === 'NORMAL');
+
+  const startDate = new Date(event.start_time);
+  const endDate = new Date(event.end_time);
+
+  const formattedDate = startDate.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  const formattedStartTime = startDate.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const formattedEndTime = endDate.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
   return (
     <div className="space-y-6">
@@ -81,14 +118,36 @@ export default function EventDetail() {
             <p className="text-muted-foreground">{event.description}</p>
           )}
         </div>
-        {!isFinished && (
-          <Link to={`/dashboard/events/${id}/edit`}>
-            <Button variant="outline">
-              <Pencil className="w-4 h-4" />
-              Edit Event
+        <div className="flex gap-2">
+          {!isFinished && (
+            <Link to={`/dashboard/events/${id}/edit`}>
+              <Button variant="outline">
+                <Pencil className="w-4 h-4" />
+                Edit Event
+              </Button>
+            </Link>
+          )}
+          {!isFinished && (
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (window.confirm('Are you sure you want to delete this event?')) {
+                  deleteMutation.mutate();
+                }
+              }}
+              disabled={deleteMutation.isPending}
+            >
+              {deleteMutation.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                  Deleting...
+                </>
+              ) : (
+                'Delete Event'
+              )}
             </Button>
-          </Link>
-        )}
+          )}
+        </div>
       </div>
 
       {isFinished && (
@@ -107,14 +166,7 @@ export default function EventDetail() {
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Date</p>
-                <p className="font-medium text-foreground">
-                  {new Date(event.date).toLocaleDateString('en-US', {
-                    weekday: 'long',
-                    month: 'long',
-                    day: 'numeric',
-                    year: 'numeric'
-                  })}
-                </p>
+                <p className="font-medium text-foreground">{formattedDate}</p>
               </div>
             </div>
           </CardContent>
@@ -128,7 +180,7 @@ export default function EventDetail() {
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Time</p>
-                <p className="font-medium text-foreground">{event.time}</p>
+                <p className="font-medium text-foreground">{formattedStartTime} - {formattedEndTime}</p>
               </div>
             </div>
           </CardContent>
@@ -149,7 +201,7 @@ export default function EventDetail() {
         </Card>
       </div>
 
-      {/* Stats */}
+      {/* Stats and quick actions */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="card-laminated">
           <CardContent className="p-5">
@@ -217,20 +269,14 @@ export default function EventDetail() {
           </Button>
         </Link>
         <Link to={`/dashboard/invitations?event=${id}`}>
-          <Button variant="outline">
-            Generate Invitations
-          </Button>
+          <Button variant="outline">Generate Invitations</Button>
         </Link>
         <Link to={`/dashboard/analytics?event=${id}`}>
-          <Button variant="outline">
-            View Analytics
-          </Button>
+          <Button variant="outline">View Analytics</Button>
         </Link>
         {!isFinished && (
           <Link to={`/dashboard/scanner?event=${id}`}>
-            <Button>
-              Start Scanning
-            </Button>
+            <Button>Start Scanning</Button>
           </Link>
         )}
       </div>
