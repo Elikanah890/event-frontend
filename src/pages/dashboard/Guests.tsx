@@ -1,7 +1,14 @@
 import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { guestsApi, eventsApi, invitationsApi, Guest, Event, CreateGuestData } from '@/lib/api';
+import {
+  guestsApi,
+  eventsApi,
+  invitationsApi,
+  Guest,
+  Event,
+  CreateGuestData,
+} from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -38,17 +45,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { 
-  Plus, 
-  Search, 
-  Upload, 
-  Crown, 
+import {
+  Plus,
+  Search,
+  Upload,
+  Crown,
   MoreVertical,
-  Mail,
-  Trash2,
   Users,
   Loader2,
-  Filter
+  Copy,
+  Mail,
+  MessageCircle,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -60,7 +67,8 @@ import { useToast } from '@/hooks/use-toast';
 
 export default function Guests() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const eventId = searchParams.get('event') || '';
+  const rawEventId = searchParams.get('event') || '';
+  const eventId = Number(rawEventId);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'ALL' | 'VIP' | 'NORMAL'>('ALL');
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -74,9 +82,25 @@ export default function Guests() {
     queryFn: eventsApi.getAll,
   });
 
+  // Load guests with invitations
   const { data: guests = [], isLoading } = useQuery({
     queryKey: ['guests', eventId],
-    queryFn: () => guestsApi.getByEvent(eventId),
+    queryFn: async () => {
+      const guestList: Guest[] = await guestsApi.getByEvent(eventId);
+      return Promise.all(
+        guestList.map(async (g) => {
+          if (!g.invitation) {
+            try {
+              const inv = await invitationsApi.getByGuest(g.id);
+              return { ...g, invitation: inv };
+            } catch {
+              return g;
+            }
+          }
+          return g;
+        })
+      );
+    },
     enabled: !!eventId,
   });
 
@@ -84,14 +108,15 @@ export default function Guests() {
   const isFinished = selectedEvent?.status === 'FINISHED';
 
   const filteredGuests = guests.filter((guest: Guest) => {
-    const matchesSearch = guest.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    const matchesSearch =
+      guest.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       guest.email?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesFilter = filterType === 'ALL' || guest.guest_type === filterType;
     return matchesSearch && matchesFilter;
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => guestsApi.delete(id),
+    mutationFn: (id: string) => guestsApi.delete(Number(id)),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['guests', eventId] });
       toast({ title: 'Guest removed successfully' });
@@ -108,7 +133,7 @@ export default function Guests() {
 
   const bulkUploadMutation = useMutation({
     mutationFn: (file: File) => guestsApi.bulkUpload(eventId, file),
-    onSuccess: (data) => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['guests', eventId] });
       toast({ title: `${data.count || 'Multiple'} guests imported successfully` });
     },
@@ -123,10 +148,42 @@ export default function Guests() {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      bulkUploadMutation.mutate(file);
-    }
+    if (file) bulkUploadMutation.mutate(file);
     e.target.value = '';
+  };
+
+  const generateInvitationMutation = useMutation({
+    mutationFn: ({ guestId }: { guestId: number }) =>
+      invitationsApi.create(guestId, eventId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['guests', eventId] });
+      toast({ title: 'Invitation generated successfully' });
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Failed to generate invitation',
+        description: error.response?.data?.detail || 'Please try again',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const copyToClipboard = (link: string) => {
+    navigator.clipboard.writeText(link);
+    toast({ title: 'Invitation link copied!' });
+  };
+
+  const sendEmail = (guest: Guest) => {
+    if (!guest.email || !guest.invitation) return;
+    const link = `${window.location.origin}/invitation/${guest.invitation.invitation_token}`;
+    window.open(`mailto:${guest.email}?subject=You're invited!&body=Join using this link: ${link}`, '_blank');
+  };
+
+  const sendWhatsApp = (guest: Guest) => {
+    if (!guest.phone || !guest.invitation) return;
+    const link = `${window.location.origin}/invitation/${guest.invitation.invitation_token}`;
+    const msg = encodeURIComponent(`You're invited! Join using this link: ${link}`);
+    window.open(`https://wa.me/${guest.phone.replace(/\D/g, '')}?text=${msg}`, '_blank');
   };
 
   return (
@@ -146,8 +203,8 @@ export default function Guests() {
               className="hidden"
               onChange={handleFileUpload}
             />
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               onClick={() => fileInputRef.current?.click()}
               disabled={bulkUploadMutation.isPending}
             >
@@ -165,28 +222,22 @@ export default function Guests() {
                   Add Guest
                 </Button>
               </DialogTrigger>
-              <AddGuestDialog 
-                eventId={eventId} 
-                onClose={() => setIsAddOpen(false)} 
-              />
+              <AddGuestDialog eventId={eventId} onClose={() => setIsAddOpen(false)} />
             </Dialog>
           </div>
         )}
       </div>
 
-      {/* Event selector */}
+      {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-4">
         <div className="w-full sm:w-64">
-          <Select 
-            value={eventId} 
-            onValueChange={(value) => setSearchParams({ event: value })}
-          >
+          <Select value={rawEventId} onValueChange={(v) => setSearchParams({ event: v })}>
             <SelectTrigger>
               <SelectValue placeholder="Select an event" />
             </SelectTrigger>
             <SelectContent>
               {events.map((event: Event) => (
-                <SelectItem key={event.id} value={event.id}>
+                <SelectItem key={event.id} value={String(event.id)}>
                   {event.name}
                 </SelectItem>
               ))}
@@ -206,9 +257,11 @@ export default function Guests() {
               />
             </div>
 
-            <Select value={filterType} onValueChange={(v: any) => setFilterType(v)}>
+            <Select
+              value={filterType}
+              onValueChange={(v) => setFilterType(v as 'ALL' | 'VIP' | 'NORMAL')}
+            >
               <SelectTrigger className="w-full sm:w-40">
-                <Filter className="w-4 h-4 mr-2" />
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -221,7 +274,7 @@ export default function Guests() {
         )}
       </div>
 
-      {/* Content */}
+      {/* Guest Table */}
       {!eventId ? (
         <Card className="card-laminated">
           <CardContent className="py-16 text-center">
@@ -248,8 +301,7 @@ export default function Guests() {
             <p className="text-sm text-muted-foreground mb-4">
               {searchQuery || filterType !== 'ALL'
                 ? 'Try adjusting your filters'
-                : 'Add guests to this event to get started'
-              }
+                : 'Add guests to this event to get started'}
             </p>
           </CardContent>
         </Card>
@@ -263,7 +315,8 @@ export default function Guests() {
                   <TableHead className="hidden sm:table-cell">Title</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead className="hidden md:table-cell">Contact</TableHead>
-                  <TableHead className="w-12"></TableHead>
+                  <TableHead>RSVP</TableHead>
+                  <TableHead>Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -273,11 +326,11 @@ export default function Guests() {
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
                           <span className="text-sm font-medium text-muted-foreground">
-                            {guest.name.charAt(0).toUpperCase()}
+                            {guest.full_name.charAt(0).toUpperCase()}
                           </span>
                         </div>
                         <div>
-                          <p className="font-medium text-foreground">{guest.name}</p>
+                          <p className="font-medium text-foreground">{guest.full_name}</p>
                           <p className="text-sm text-muted-foreground sm:hidden">{guest.title}</p>
                         </div>
                       </div>
@@ -298,25 +351,56 @@ export default function Guests() {
                       )}
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-muted-foreground">
-                      {guest.email || guest.contact || '-'}
+                      {guest.email || guest.phone || '-'}
+                    </TableCell>
+                    <TableCell className="text-center">
+                      {guest.invitation ? guest.invitation.rsvp_status : '-'}
                     </TableCell>
                     <TableCell>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
-                            <MoreVertical className="w-4 h-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem 
-                            onClick={() => setDeleteId(guest.id)}
-                            className="text-destructive"
-                          >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Remove
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant={guest.invitation ? 'outline' : 'default'}
+                          disabled={!!guest.invitation || isFinished}
+                          onClick={() => generateInvitationMutation.mutate({ guestId: guest.id })}
+                        >
+                          {guest.invitation ? 'Generated' : 'Generate'}
+                        </Button>
+
+                        {guest.invitation && (
+                          <>
+                            {guest.email && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => sendEmail(guest)}
+                              >
+                                <Mail className="w-4 h-4 mr-1" /> Email
+                              </Button>
+                            )}
+                            {guest.phone && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => sendWhatsApp(guest)}
+                              >
+                                <MessageCircle className="w-4 h-4 mr-1" /> WhatsApp
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                copyToClipboard(
+                                  `${window.location.origin}/invitation/${guest.invitation?.invitation_token}`
+                                )
+                              }
+                            >
+                              <Copy className="w-4 h-4 mr-1" /> Copy
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -338,7 +422,7 @@ export default function Guests() {
           <Card className="card-laminated">
             <CardContent className="p-4 text-center">
               <p className="text-2xl font-bold text-amber-500">
-                {guests.filter((g: Guest) => g.guest_type === 'VIP').length}
+                {guests.filter((g) => g.guest_type === 'VIP').length}
               </p>
               <p className="text-sm text-muted-foreground">VIP</p>
             </CardContent>
@@ -346,7 +430,7 @@ export default function Guests() {
           <Card className="card-laminated">
             <CardContent className="p-4 text-center">
               <p className="text-2xl font-bold text-foreground">
-                {guests.filter((g: Guest) => g.guest_type === 'NORMAL').length}
+                {guests.filter((g) => g.guest_type === 'NORMAL').length}
               </p>
               <p className="text-sm text-muted-foreground">Normal</p>
             </CardContent>
@@ -384,13 +468,15 @@ export default function Guests() {
   );
 }
 
-function AddGuestDialog({ eventId, onClose }: { eventId: string; onClose: () => void }) {
+function AddGuestDialog({ eventId, onClose }: { eventId: number; onClose: () => void }) {
   const [formData, setFormData] = useState<Omit<CreateGuestData, 'event_id'>>({
-    name: '',
+    full_name: '',
     title: '',
     guest_type: 'NORMAL',
     email: '',
-    contact: '',
+    phone: '',
+    organization: '',
+    notes: '',
   });
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -413,7 +499,7 @@ function AddGuestDialog({ eventId, onClose }: { eventId: string; onClose: () => 
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name) {
+    if (!formData.full_name) {
       toast({
         title: 'Validation Error',
         description: 'Guest name is required',
@@ -431,15 +517,14 @@ function AddGuestDialog({ eventId, onClose }: { eventId: string; onClose: () => 
       </DialogHeader>
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-2">
-          <Label htmlFor="name">Name *</Label>
+          <Label htmlFor="full_name">Name *</Label>
           <Input
-            id="name"
+            id="full_name"
             placeholder="John Doe"
-            value={formData.name}
-            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+            value={formData.full_name}
+            onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
           />
         </div>
-
         <div className="space-y-2">
           <Label htmlFor="title">Title</Label>
           <Input
@@ -449,12 +534,11 @@ function AddGuestDialog({ eventId, onClose }: { eventId: string; onClose: () => 
             onChange={(e) => setFormData({ ...formData, title: e.target.value })}
           />
         </div>
-
         <div className="space-y-2">
           <Label>Guest Type</Label>
-          <Select 
-            value={formData.guest_type} 
-            onValueChange={(v: 'VIP' | 'NORMAL') => setFormData({ ...formData, guest_type: v })}
+          <Select
+            value={formData.guest_type}
+            onValueChange={(v) => setFormData({ ...formData, guest_type: v as 'VIP' | 'NORMAL' })}
           >
             <SelectTrigger>
               <SelectValue />
@@ -465,7 +549,6 @@ function AddGuestDialog({ eventId, onClose }: { eventId: string; onClose: () => 
             </SelectContent>
           </Select>
         </div>
-
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>
           <Input
@@ -476,29 +559,36 @@ function AddGuestDialog({ eventId, onClose }: { eventId: string; onClose: () => 
             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
           />
         </div>
-
         <div className="space-y-2">
-          <Label htmlFor="contact">Phone</Label>
+          <Label htmlFor="phone">Phone</Label>
           <Input
-            id="contact"
+            id="phone"
             placeholder="+1 234 567 890"
-            value={formData.contact}
-            onChange={(e) => setFormData({ ...formData, contact: e.target.value })}
+            value={formData.phone}
+            onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
           />
         </div>
-
-        <div className="flex gap-3 pt-2">
-          <Button type="button" variant="outline" onClick={onClose} className="flex-1">
-            Cancel
-          </Button>
-          <Button type="submit" disabled={createMutation.isPending} className="flex-1">
-            {createMutation.isPending ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              'Add Guest'
-            )}
-          </Button>
+        <div className="space-y-2">
+          <Label htmlFor="organization">Organization</Label>
+          <Input
+            id="organization"
+            placeholder="Company Name"
+            value={formData.organization}
+            onChange={(e) => setFormData({ ...formData, organization: e.target.value })}
+          />
         </div>
+        <div className="space-y-2">
+          <Label htmlFor="notes">Notes</Label>
+          <Input
+            id="notes"
+            placeholder="Optional notes"
+            value={formData.notes}
+            onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+          />
+        </div>
+        <Button type="submit" className="w-full">
+          Add Guest
+        </Button>
       </form>
     </DialogContent>
   );
