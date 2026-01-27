@@ -22,26 +22,28 @@ export default function EventDetail() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
+  const eventId = id ? Number(id) : undefined;
+
   const { data: event, isLoading: isLoadingEvent } = useQuery({
-    queryKey: ['event', id],
-    queryFn: () => eventsApi.getById(id!),
+    queryKey: ['event', eventId],
+    queryFn: () => (eventId ? eventsApi.getById(eventId) : Promise.resolve(null)),
+    enabled: !!eventId,
   });
 
   const { data: guests = [] } = useQuery({
-    queryKey: ['guests', id],
-    queryFn: () => guestsApi.getByEvent(id!),
-    enabled: !!id,
+    queryKey: ['guests', eventId],
+    queryFn: () => (eventId ? guestsApi.getByEvent(eventId) : Promise.resolve([])),
+    enabled: !!eventId,
   });
 
   const { data: analytics } = useQuery({
-    queryKey: ['analytics', id],
-    queryFn: () => analyticsApi.getByEvent(id!),
-    enabled: !!id,
+    queryKey: ['analytics', eventId],
+    queryFn: () => (eventId ? analyticsApi.getByEvent(eventId) : Promise.resolve({} as Analytics)),
+    enabled: !!eventId,
   });
 
-  // ------------------- Delete Event Mutation -------------------
   const deleteMutation = useMutation({
-    mutationFn: () => eventsApi.delete(id!),
+    mutationFn: () => (eventId ? eventsApi.delete(eventId) : Promise.resolve()),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['events'] });
       toast({ title: 'Event deleted successfully!' });
@@ -120,7 +122,7 @@ export default function EventDetail() {
         </div>
         <div className="flex gap-2">
           {!isFinished && (
-            <Link to={`/dashboard/events/${id}/edit`}>
+            <Link to={`/dashboard/events/${eventId}/edit`}>
               <Button variant="outline">
                 <Pencil className="w-4 h-4" />
                 Edit Event
@@ -156,7 +158,7 @@ export default function EventDetail() {
         </div>
       )}
 
-      {/* Event details */}
+      {/* Event details cards */}
       <div className="grid md:grid-cols-3 gap-4">
         <Card className="card-laminated">
           <CardContent className="p-5">
@@ -201,7 +203,7 @@ export default function EventDetail() {
         </Card>
       </div>
 
-      {/* Stats and quick actions */}
+      {/* Stats */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="card-laminated">
           <CardContent className="p-5">
@@ -260,69 +262,26 @@ export default function EventDetail() {
         </Card>
       </div>
 
-      {/* Quick actions */}
+      {/* Quick action buttons */}
       <div className="flex flex-wrap gap-3">
-        <Link to={`/dashboard/guests?event=${id}`}>
+        <Link to={`/dashboard/guests?event=${eventId}`}>
           <Button variant="outline">
             <Users className="w-4 h-4" />
             Manage Guests
           </Button>
         </Link>
-        <Link to={`/dashboard/invitations?event=${id}`}>
+        <Link to={`/dashboard/invitations?event=${eventId}`}>
           <Button variant="outline">Generate Invitations</Button>
         </Link>
-        <Link to={`/dashboard/analytics?event=${id}`}>
+        <Link to={`/dashboard/analytics?event=${eventId}`}>
           <Button variant="outline">View Analytics</Button>
         </Link>
         {!isFinished && (
-          <Link to={`/dashboard/scanner?event=${id}`}>
+          <Link to={`/dashboard/scanner?event=${eventId}`}>
             <Button>Start Scanning</Button>
           </Link>
         )}
       </div>
-
-      {/* Recent guests */}
-      <Card className="card-laminated">
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-lg">Recent Guests</CardTitle>
-          <Link to={`/dashboard/guests?event=${id}`}>
-            <Button variant="ghost" size="sm">View all</Button>
-          </Link>
-        </CardHeader>
-        <CardContent>
-          {guests.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              No guests added yet
-            </div>
-          ) : (
-            <div className="divide-y divide-border">
-              {guests.slice(0, 5).map((guest: Guest) => (
-                <div key={guest.id} className="py-3 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center">
-                      <span className="text-sm font-medium text-muted-foreground">
-                        {guest.name.charAt(0).toUpperCase()}
-                      </span>
-                    </div>
-                    <div>
-                      <p className="font-medium text-foreground">{guest.name}</p>
-                      {guest.title && (
-                        <p className="text-sm text-muted-foreground">{guest.title}</p>
-                      )}
-                    </div>
-                  </div>
-                  {guest.guest_type === 'VIP' && (
-                    <span className="badge-vip">
-                      <Crown className="w-3 h-3" />
-                      VIP
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }
